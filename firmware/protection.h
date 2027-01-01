@@ -22,6 +22,7 @@ class Protection {
   // Call every 100 ms. Never blocks.
   void update(const uint16_t (&mv)[CELL_COUNT], float loadC, uint32_t now) {
     Cause c = detect(mv, loadC, now);
+    cause_ = c;
     switch (state_) {
       case State::Normal:
         if (c != Cause::None) go(State::Pending, c, now);
@@ -41,6 +42,8 @@ class Protection {
     }
   }
   State state() const { return state_; }
+  Cause cause() const { return cause_; }
+  int faultCell() const { return cell_; }   // 1-based
   bool relayClosed() const { return state_ == State::Normal || state_ == State::Pending; }
 
  private:
@@ -85,7 +88,7 @@ class Protection {
       uint16_t m = median(win_[i]);              // ignores short noise spikes
       int diff = int(m) - int(med_[i]);
       med_[i] = m;
-      if ((diff > 300 || diff < -300) && !loadStep) jumpAt_ = now, jumped_ = true;
+      if ((diff > 300 || diff < -300) && !loadStep) jumpAt_ = now, jumped_ = true, jumpCell_ = i + 1;
 
       if (mv[i] != last_[i]) same_[i] = 0;
       else if (same_[i] < 30) ++same_[i];        // 30 samples = 3 s
@@ -96,11 +99,11 @@ class Protection {
       else if (same_[i] >= 30) c = Cause::Frozen;
       else if (m < uv) c = Cause::Undervolt;
       else if (m > ov) c = Cause::Overvolt;
-      if (found == Cause::None) found = c;
+      if (found == Cause::None && c != Cause::None) found = c, cell_ = i + 1;
     }
     pos_ = (pos_ + 1) % 5;
     if (jumped_ && now - jumpAt_ >= 1000) jumped_ = false;
-    if (found == Cause::None && jumped_) found = Cause::Jump;   // held for 1 s
+    if (found == Cause::None && jumped_) found = Cause::Jump, cell_ = jumpCell_;   // held for 1 s
     return found;
   }
 
@@ -111,5 +114,7 @@ class Protection {
   uint8_t same_[CELL_COUNT]{}, pos_ = 0, loadPos_ = 0;
   float load_[10]{};
   bool started_ = false, jumped_ = false;
+  Cause cause_ = Cause::None;
+  int cell_ = 0, jumpCell_ = 0;
 };
 }
