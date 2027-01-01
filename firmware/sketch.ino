@@ -1,3 +1,4 @@
+#include "blynk_config.h"      // must come before Blynk
 #include <Arduino.h>
 #include "bms_analysis.h"
 #include "protection.h"
@@ -5,6 +6,7 @@
 #include <LiquidCrystal_I2C.h>
 #include "lcd_engine.h"
 #include "fsm.h"
+#include "network.h"
 
 const uint8_t CELL_PINS[4] = {34, 35, 32, 33};
 const uint8_t SOC_PIN = 36, LOAD_PIN = 39, RELAY_PIN = 26, CLEAR_PIN = 25, FEEDBACK_PIN = 27;
@@ -44,7 +46,8 @@ void render() {
   char a[24], b[24];
   const bms::Report& r = analyzer.report();
   if (faultScreen) {
-    snprintf(a, sizeof a, "FAULT %s", bms::sysName(fsm.state()));
+    if (fsm.allowRelay()) snprintf(a, sizeof a, "FIXED: PRESS CLR");
+    else snprintf(a, sizeof a, "FAULT %s", bms::sysName(fsm.state()));
     snprintf(b, sizeof b, "%s", shownId);
   } else if (page == 0) {                      // battery status
     snprintf(a, sizeof a, "SoC %u%% d=%umV", r.socPercent, r.imbalanceMv);
@@ -60,6 +63,39 @@ void render() {
   screen.show(1, b);
 }
 
+// Queue an event only when something meaningful changes.
+void checkEvents(uint32_t now) {
+  static Snapshot last{};
+  static bool first = true;
+  const bms::Report& r = analyzer.report();
+  Snapshot s{};
+  s.ms = now;
+  if (r.cellMv[0] == 0) return;   // wait for the first analysis
+for (int i = 0; i < 4 && i < (int)bms::CELL_COUNT; ++i) s.mv[i] = r.cellMv[i];
+  s.weak = r.weakest + 1;
+  s.strong = r.strongest + 1;
+  s.relay = relayCmd;
+  s.state = fsm.state();
+  s.fault = fsm.faults();
+  bool rising = r.trend == bms::Trend::Increasing;
+  s.risk = bms::riskScore(r.imbalanceMv, r.thresholdMv, rising, analytics.recent(now),
+                          r.socPercent, s.state);
+  s.health = bms::healthIndex(r.imbalanceMv, r.thresholdMv, rising, analytics.faults());
+  s.faultCount = analytics.faults();
+  bool changed = first || s.relay != last.relay || s.state != last.state || s.fault != last.fault || abs((int)s.risk - (int)last.risk) >= 10;
+  if (now - last.ms >= 30000) changed = true;   // heartbeat for graphs and uptime
+  for (int i = 0; i < 4; ++i)
+    if (abs((int)s.mv[i] - (int)last.mv[i]) >= 50 && now - last.ms >= 1000) changed = true;
+  if (!changed) return;
+  first = false;
+  s.seq = ++seqNo;
+  s.madeOffline = !online();
+  queue.push(s);
+  last = s;
+  Serial.printf("EVENT #%lu queued, depth=%u dropped=%lu\n", (unsigned long)s.seq,
+                (unsigned)queue.depth(), (unsigned long)queue.dropped());
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(RELAY_PIN, OUTPUT);
@@ -67,6 +103,8 @@ void setup() {
   pinMode(FEEDBACK_PIN, INPUT);
   lcd.init();
   lcd.backlight();
+  WiFi.mode(WIFI_STA);
+  Blynk.config(BLYNK_AUTH_TOKEN);
   Serial.println("Type: f=freeze o=range n=noise h=comm loss m=relay mismatch c=clear r=reset");
 }
 
@@ -75,6 +113,11 @@ void loop() {
   if (Serial.available()) {
     char k = Serial.read();
     if (k == 'h') commLost = true;
+    if (k == 'w') {
+      outage = !outage;
+      if (outage) WiFi.disconnect();
+      Serial.println(outage ? "Network OFF" : "Network ON");
+    }
     if (k == 'm') relayFault = true;
     if (k == 'r') fsm.reset(now);
     if (k == 'f' || k == 'o' || k == 'n' || k == 'c') {
@@ -86,6 +129,8 @@ void loop() {
   }
   if (now - pageStart >= 3000) { pageStart = now; page = (page + 1) % 3; }
   if (now - lastDraw >= 250) { lastDraw = now; render(); }
+  netUpdate(now);
+  netSend(now);
   if (now - lastSample < 100) return;
   lastSample = now;
   ++tick;
@@ -130,6 +175,8 @@ void loop() {
 
   relayCmd = protection.relayClosed() && fsm.allowRelay();
   digitalWrite(RELAY_PIN, relayCmd);
+  analytics.track(fsm.state(), fsm.faults(), now);
+  checkEvents(now);
 
   if (now - lastPrint >= 1000) {
     lastPrint = now;

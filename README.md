@@ -1,6 +1,6 @@
 # Modular Battery Management System
 
-ESP32 project simulated in Wokwi. Tasks 1-4 of 6.
+ESP32 project simulated in Wokwi. Tasks 1-6.
 
 1. Cell analysis: weakest/strongest cell, imbalance, trend, adaptive limit
 2. Non-blocking protection relay with fault detection and timed recovery
@@ -25,3 +25,9 @@ Serial keys: f=freeze, o=out-of-range, n=noise, c=clear. Red button clears the L
 Fault state machine: see docs/task4_fsm.md. Keys: h=comm loss, m=relay mismatch, r=reset.
 
     g++ -std=c++17 tests/test_fsm.cpp -o t3 && ./t3
+
+## Task 5
+Telemetry and Blynk dashboard: see docs/task5_telemetry.md. Put your Blynk values in `firmware/blynk_config.h` (in Wokwi only). Key `w` toggles a network outage.
+
+## Task 6
+Analytics dashboard: docs/task6_analytics.md. Report: docs/report.md.
