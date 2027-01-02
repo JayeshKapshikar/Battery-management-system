@@ -21,6 +21,15 @@ Serial keys: f=freeze, o=out-of-range, n=noise, c=clear. Red button clears the L
     g++ -std=c++17 tests/test_bms.cpp firmware/bms_analysis.cpp -o t1 && ./t1
     g++ -std=c++17 tests/test_protection.cpp -o t2 && ./t2
 
+## Task 2
+Non-blocking protection relay: see docs/task2_protection.md.
+
+    g++ -std=c++17 tests/test_protection.cpp -o testp && ./testp
+
+## Task 3
+Flicker-free LCD: see docs/task3_lcd.md.
+
+
 ## Task 4
 Fault state machine: see docs/task4_fsm.md. Keys: h=comm loss, m=relay mismatch, r=reset.
 
